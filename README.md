@@ -4,6 +4,8 @@ Unofficial fork of [Fossify Gallery](https://github.com/FossifyOrg/Gallery/relea
 
 [GitHub Actions](https://github.com/Jefferderp/Gallery/actions/workflows/release.yml) checks for stable upstream releases daily at 06:23 UTC, oldest new version first (one per run). It merges the release tag, keeps the fork's `.github` and README, builds and signs the universal APK, and tests refresh on an emulator before pushing the merge and publishing `X.Y.Z-refresh.1` with `SHA256SUMS`. Conflicts outside those paths or failed checks stop publication. After resolving a conflict on `auto-refresh`, run the workflow with a blank tag to retry. Use **Verify only** to test without publishing or enter the next `X.Y.Z-refresh.N` tag for a fork-only update.
 
+Every 30 days, the first daily check with no pending release downloads the latest published APK, checks `SHA256SUMS`, and verifies the APK signature against the fork's pinned certificate. Only a successful check updates the [integrity report](.github/release-audit.md). Failures retry on the next eligible run. No signing key or external scheduler is needed for the audit.
+
 On launch and when returning from the background, the first visible folder or media grid runs the same refresh as a downward swipe. Opening another Gallery screen does not count as leaving the app. Permission and folder authentication checks still apply. If you return to the photo viewer, the grid refreshes when you go back to it.
 
 This fork keeps `org.fossify.gallery` and uses its own signing key. Back up settings and any app-private media, including items you need from the recycle bin, before uninstalling another build. The store links below are for the upstream app, not this fork.

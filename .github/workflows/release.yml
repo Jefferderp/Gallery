@@ -33,6 +33,7 @@ jobs:
       code: ${{ steps.sync.outputs.code }}
       sha: ${{ steps.sync.outputs.sha }}
       apk: ${{ steps.sync.outputs.apk }}
+      report: ${{ steps.audit.outputs.report }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,6 +44,70 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/release.py
+
+      - name: Audit the published APK every 30 days between releases
+        id: audit
+        if: steps.sync.outputs.tag == '' && !inputs.verify_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Compare UTC calendar days so scheduler jitter doesn't add a day.
+          last=$(git log -1 --format=%ct -- .github/release-audit.md)
+          now=$(date -u +%s)
+          if (( now / 86400 - ${last:-0} / 86400 < 30 )); then
+            echo 'Published APK audit not due yet.'
+            exit 0
+          fi
+
+          dir=$(mktemp -d "$RUNNER_TEMP/audit.XXXXXXXX")
+          cd "$dir"
+          tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          [[ $tag =~ ^[0-9]+\.[0-9]+\.[0-9]+-refresh\.[1-9][0-9]*$ ]]
+          gh release download "$tag" --pattern '*.apk' --pattern SHA256SUMS
+          files=(*.apk)
+          apk=${files[0]}
+          [[ ${#files[@]} == 1 && $apk =~ ^gallery-[0-9]+-foss-release\.apk$ ]]
+          sha256sum "$apk" > actual
+          cmp actual SHA256SUMS
+          read -r digest _ < actual
+          cert=365549f9c01fea6f8a7f56c9f364145f46b95057dada53c09926feafe0e21a88
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "${tools}apksigner" verify --print-certs "$apk" > signature.txt
+          signer=$(grep -E '^(Signer #[0-9]+|V[0-9.]+ Signer):? certificate SHA-256 digest: ' signature.txt | cut -d' ' -f6 | sort -u)
+          test "$signer" = "$cert"
+
+          url="$GITHUB_SERVER_URL/$GH_REPO"
+          {
+            echo 'report<<END_REPORT'
+            echo '# Published APK integrity check'
+            echo
+            echo "[Verified on $(date -u +%F) UTC]($url/actions/runs/$GITHUB_RUN_ID) · [$tag]($url/releases/tag/$tag)"
+            echo
+            # shellcheck disable=SC2016  # Literal Markdown code spans.
+            printf -- '- File: `%s`\n- SHA-256 matches SHA256SUMS: `%s`\n- Verified signing certificate (SHA-256): `%s`\n' "$apk" "$digest" "$cert"
+            echo END_REPORT
+          } >> "$GITHUB_OUTPUT"
+
+  record-audit:
+    needs: prepare
+    if: needs.prepare.outputs.report != '' && needs.prepare.outputs.tag == '' && !inputs.verify_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record the successful verification only
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s\n' "$REPORT" > .github/release-audit.md
+          git add -- .github/release-audit.md
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'Record published Gallery APK integrity check' -- .github/release-audit.md
+          git push origin HEAD:refs/heads/auto-refresh
 
   build:
     needs: prepare

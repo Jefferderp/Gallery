@@ -605,9 +605,11 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 return@handleMediaPermissions
             }
 
-            if (!mWasDefaultFolderChecked) {
-                openDefaultFolder()
+            val openingDefaultFolder = if (!mWasDefaultFolderChecked) {
                 mWasDefaultFolderChecked = true
+                openDefaultFolder()
+            } else {
+                false
             }
 
             checkOTGPath()
@@ -615,7 +617,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
             if (config.showAll) {
                 showAllMedia()
-            } else if (GalleryForeground.consumeRefresh()) {
+            } else if (!openingDefaultFolder && GalleryForeground.consumeRefresh()) {
                 refreshGrid()
             } else {
                 getDirectories()
@@ -1426,22 +1428,23 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         refreshMenuItems()
     }
 
-    private fun openDefaultFolder() {
+    private fun openDefaultFolder(): Boolean {
         if (config.defaultFolder.isEmpty()) {
-            return
+            return false
         }
 
         val defaultDir = File(config.defaultFolder)
 
         if ((!defaultDir.exists() || !defaultDir.isDirectory) && (config.defaultFolder != RECYCLE_BIN && config.defaultFolder != FAVORITES)) {
             config.defaultFolder = ""
-            return
+            return false
         }
 
         Intent(this, MediaActivity::class.java).apply {
             putExtra(DIRECTORY, config.defaultFolder)
             handleMediaIntent(this)
         }
+        return true
     }
 
     private fun checkPlaceholderVisibility(dirs: ArrayList<Directory>) {

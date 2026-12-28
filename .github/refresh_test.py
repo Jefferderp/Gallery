@@ -9,7 +9,7 @@ PKG = 'org.fossify.gallery'
 
 
 def adb(*args):
-    return subprocess.check_output(['adb', '-e', *map(str, args)], timeout=40, text=True).strip()
+    return subprocess.check_output(['adb', '-e', *map(str, args)], timeout=180 if args[0] == 'install' else 40, text=True).strip()
 
 
 def shell(*args):
@@ -42,7 +42,7 @@ def check(label, grid, folder=None, photos=None):
         shell('uiautomator', 'dump', '/sdcard/ui.xml')
         nodes = list(ET.fromstring(shell('cat', '/sdcard/ui.xml')).iter('node'))
         folders = [n for n in nodes if folder and folder in n.get('text', '')]
-        count = sum(n.get('resource-id', '').endswith('/medium_thumbnail') for n in nodes)
+        count = sum(n.get('resource-id', '').endswith('/media_item_holder') for n in nodes)
         if grid in log and (not folder or folders) and (photos is None or count == photos):
             assert log.count(grid) == 1, log
             print('PASS:', label, grid, folder, count, 'thumbnails')
@@ -66,7 +66,7 @@ def recents():
 
 def main():
     assert shell('getprop', 'ro.kernel.qemu') == '1'
-    print(adb('install', '-g', os.environ['APK']))
+    print(adb('install', '--no-streaming', '-g', os.environ['APK']))
     shell('setprop', 'log.tag.GalleryRefresh', 'DEBUG')
     shell('input', 'keyevent', 'KEYCODE_WAKEUP')
     shell('wm', 'dismiss-keyguard')

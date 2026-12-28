@@ -77,6 +77,7 @@ import org.fossify.commons.models.Release
 import org.fossify.commons.views.MyGridLayoutManager
 import org.fossify.commons.views.MyRecyclerView
 import org.fossify.gallery.BuildConfig
+import org.fossify.gallery.GalleryForeground
 import org.fossify.gallery.R
 import org.fossify.gallery.adapters.DirectoryAdapter
 import org.fossify.gallery.databases.GalleryDatabase
@@ -234,7 +235,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             padBottomImeAndSystem = listOf(binding.directoriesGrid)
         )
 
-        binding.directoriesRefreshLayout.setOnRefreshListener { getDirectories() }
+        binding.directoriesRefreshLayout.setOnRefreshListener { refreshGrid() }
         storeStateVariables()
         checkWhatsNewDialog()
         setupLatestMediaId()
@@ -339,7 +340,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         binding.directoriesSwitchSearching.underlineText()
         binding.directoriesEmptyPlaceholder2.bringToFront()
 
-        if (!binding.mainMenu.isSearchOpen) {
+        if (GalleryForeground.refreshPending || !binding.mainMenu.isSearchOpen) {
             refreshMenuItems()
             tryLoadGallery()
         }
@@ -614,12 +615,22 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
             if (config.showAll) {
                 showAllMedia()
+            } else if (GalleryForeground.consumeRefresh()) {
+                refreshGrid()
             } else {
                 getDirectories()
             }
 
             setupLayoutManager()
         }
+    }
+
+    private fun refreshGrid() {
+        binding.directoriesRefreshLayout.isRefreshing = true
+        if (android.util.Log.isLoggable("GalleryRefresh", android.util.Log.DEBUG)) {
+            android.util.Log.d("GalleryRefresh", "directories")
+        }
+        getDirectories()
     }
 
     private fun getDirectories() {

@@ -54,6 +54,7 @@ import org.fossify.commons.models.FileDirItem
 import org.fossify.commons.models.RadioItem
 import org.fossify.commons.views.MyGridLayoutManager
 import org.fossify.commons.views.MyRecyclerView
+import org.fossify.gallery.GalleryForeground
 import org.fossify.gallery.R
 import org.fossify.gallery.adapters.MediaAdapter
 import org.fossify.gallery.asynctasks.GetMediaAsynctask
@@ -163,7 +164,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             mAllowPickingMultiple = getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
         }
 
-        binding.mediaRefreshLayout.setOnRefreshListener { getMedia() }
+        binding.mediaRefreshLayout.setOnRefreshListener { refreshGrid() }
         try {
             mPath = intent.getStringExtra(DIRECTORY) ?: ""
         } catch (e: Exception) {
@@ -251,7 +252,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
         // do not refresh Random sorted files after opening a fullscreen image and going Back
         val isRandomSorting = config.getFolderSorting(mPath) and SORT_BY_RANDOM != 0
-        if (mMedia.isEmpty() || !isRandomSorting || (isRandomSorting && !mWasFullscreenViewOpen)) {
+        if (GalleryForeground.refreshPending || mMedia.isEmpty() || !isRandomSorting || !mWasFullscreenViewOpen) {
             if (shouldSkipAuthentication()) {
                 tryLoadGallery()
             } else {
@@ -482,12 +483,15 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 }
             }
 
-            if (mShowLoadingIndicator) {
-                binding.loadingIndicator.show()
-                mShowLoadingIndicator = false
+            if (GalleryForeground.consumeRefresh()) {
+                refreshGrid()
+            } else {
+                if (mShowLoadingIndicator) {
+                    binding.loadingIndicator.show()
+                }
+                getMedia()
             }
-
-            getMedia()
+            mShowLoadingIndicator = false
             setupLayoutManager()
         }
     }
@@ -650,6 +654,14 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 }
             }
         }
+    }
+
+    private fun refreshGrid() {
+        binding.mediaRefreshLayout.isRefreshing = true
+        if (android.util.Log.isLoggable("GalleryRefresh", android.util.Log.DEBUG)) {
+            android.util.Log.d("GalleryRefresh", "media")
+        }
+        getMedia()
     }
 
     private fun getMedia() {
@@ -1009,7 +1021,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
         runOnUiThread {
             binding.loadingIndicator.hide()
-            binding.mediaRefreshLayout.isRefreshing = false
+            if (!isFromCache) {
+                binding.mediaRefreshLayout.isRefreshing = false
+            }
             binding.mediaEmptyTextPlaceholder.beVisibleIf(media.isEmpty() && !isFromCache)
             binding.mediaEmptyTextPlaceholder2.beVisibleIf(media.isEmpty() && !isFromCache)
 

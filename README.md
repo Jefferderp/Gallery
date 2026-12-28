@@ -1,4 +1,12 @@
-# Fossify Gallery
+# Gallery • Auto Refresh
+
+Unofficial fork of [Fossify Gallery 1.14.3](https://github.com/FossifyOrg/Gallery/releases/tag/1.14.3). [Download the signed universal FOSS APK](https://github.com/Jefferderp/Gallery/releases/latest).
+
+On launch and when returning from the background, the first visible folder or media grid runs the same refresh as a downward swipe. Opening another Gallery screen does not count as leaving the app. Permission and folder authentication checks still apply. If you return to the photo viewer, the grid refreshes when you go back to it.
+
+This fork keeps `org.fossify.gallery` and uses its own signing key. Back up settings and any app-private media, including items you need from the recycle bin, before uninstalling another build. The store links below are for the upstream app, not this fork.
+
+## Fossify Gallery (upstream)
 
 <img alt="Logo" src="graphics/icon.webp" width="120" />
 

@@ -1,32 +1,71 @@
 name: Gallery FOSS release
 on:
+  schedule:
+    - cron: '23 */6 * * *'
   workflow_dispatch:
     inputs:
       tag:
-        description: New release tag
-        required: true
-        default: 1.14.3-refresh.1
+        description: Optional fork-only revision (leave blank for upstream sync)
+        type: string
+      verify_only:
+        description: Verify only (build and test without pushing or publishing)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency: gallery-release
+defaults:
+  run:
+    shell: bash
 
 env:
-  APK: gallery-50-foss-release.apk
+  REQUESTED_TAG: ${{ inputs.tag }}
+  VERIFY_ONLY: ${{ inputs.verify_only || 'false' }}
 
 jobs:
-  build:
+  prepare:
     if: github.repository == 'Jefferderp/Gallery' && github.ref == 'refs/heads/auto-refresh'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.sync.outputs.tag }}
+      version: ${{ steps.sync.outputs.version }}
+      code: ${{ steps.sync.outputs.code }}
+      sha: ${{ steps.sync.outputs.sha }}
+      apk: ${{ steps.sync.outputs.apk }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find next stable release and preview merge
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/release.py
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Reproduce the candidate on a read-only runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.prepare.outputs.sha }}
+        run: |
+          python3 -I .github/release.py
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '21'
           distribution: temurin
-      - run: ./gradlew --no-daemon :app:assembleFossRelease
+      - run: ./gradlew --no-daemon -PABI_SPLITS=false :app:assembleFossRelease
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned
@@ -34,7 +73,11 @@ jobs:
           if-no-files-found: error
 
   sign:
-    needs: build
+    needs: [prepare, build]
+    env:
+      APK: ${{ needs.prepare.outputs.apk }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CODE: ${{ needs.prepare.outputs.code }}
     environment: signing
     runs-on: ubuntu-24.04
     steps:
@@ -43,11 +86,14 @@ jobs:
           name: unsigned
       - name: Check manifest
         run: |
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
           echo "$tools" >> "$GITHUB_PATH"
           "${tools}aapt2" dump badging ./*-unsigned.apk > manifest.txt
-          grep -F "package: name='org.fossify.gallery' versionCode='50' versionName='1.14.3'" manifest.txt
-          ! grep -q '^application-debuggable' manifest.txt
+          grep -F "package: name='org.fossify.gallery' versionCode='$CODE' versionName='$VERSION'" manifest.txt
+          if grep -q '^application-debuggable' manifest.txt; then exit 1; fi
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            grep -q "^native-code: .*'$abi'" manifest.txt
+          done
       - name: Sign universal APK
         env:
           KEY: ${{ secrets.GALLERY_KEY }}
@@ -69,7 +115,9 @@ jobs:
           if-no-files-found: error
 
   smoke:
-    needs: sign
+    needs: [prepare, sign]
+    env:
+      APK: ${{ needs.prepare.outputs.apk }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -92,22 +140,40 @@ jobs:
           script: python3 -u .github/refresh_test.py
 
   publish:
-    needs: smoke
+    if: ${{ !inputs.verify_only }}
+    needs: [prepare, smoke]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      APK: ${{ needs.prepare.outputs.apk }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CODE: ${{ needs.prepare.outputs.code }}
+      EXPECTED: ${{ needs.prepare.outputs.sha }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Recheck releases and reconstruct the tested commit
+        id: sync
+        run: python3 -I .github/release.py
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signed
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
+          path: ${{ runner.temp }}/signed
+      - name: Fast-forward the fork and publish the signed APK
+        env:
+          CONFIRMED: ${{ steps.sync.outputs.tag }}
         run: |
-          [[ "$TAG" =~ ^1\.14\.3-refresh\.[1-9][0-9]*$ ]]
+          test "$CONFIRMED" = "$TAG"
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
           test "$(gh api "repos/$GH_REPO/commits/auto-refresh" --jq .sha)" = "$GITHUB_SHA"
-          sha256sum -c SHA256SUMS
-          gh release create "$TAG" "$APK" SHA256SUMS --target "$GITHUB_SHA" --latest \
+          (cd "$RUNNER_TEMP/signed" && sha256sum -c SHA256SUMS)
+          git push --atomic origin HEAD:refs/heads/auto-refresh "HEAD:refs/tags/$TAG"
+          cd "$RUNNER_TEMP/signed"
+          gh release create "$TAG" "$APK" SHA256SUMS --verify-tag --target "$EXPECTED" --latest \
             --title "Gallery $TAG — refresh on open" \
-            --notes 'Unofficial Fossify Gallery 1.14.3 (50), universal FOSS APK. Automatically runs pull-to-refresh on cold launch and foreground return, including Recents and launcher. Keeps org.fossify.gallery with a separate signing key: back up settings and recover any needed recycle-bin items before uninstalling another build. Cannot install over an official build.'
+            --notes "Based on [Fossify Gallery $VERSION](https://github.com/FossifyOrg/Gallery/releases/tag/$VERSION) ($CODE), universal FOSS APK. Automatically refreshes on launch and foreground return, including Recents and launcher. Updates previous Auto Refresh builds in place. Same org.fossify.gallery package but a different key from official builds: back up settings and recover needed recycle-bin items before switching from the official app."
